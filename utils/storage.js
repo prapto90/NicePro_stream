@@ -8,6 +8,8 @@ const ensureDirectories = () => {
     path.join(__dirname, '../public/uploads/temp'),
     path.join(__dirname, '../public/uploads/temp/info'),
     path.join(__dirname, '../public/uploads/audio')
+    ,path.join(__dirname, '../public/uploads/content-factory')
+    ,path.join(__dirname, '../public/uploads/content-factory/temp')
   ];
   dirs.forEach(dir => {
     fs.ensureDirSync(dir);
@@ -47,6 +49,8 @@ module.exports = {
     avatars: path.join(__dirname, '../public/uploads/avatars'),
     temp: path.join(__dirname, '../public/uploads/temp'),
     tempInfo: path.join(__dirname, '../public/uploads/temp/info'),
-    audio: path.join(__dirname, '../public/uploads/audio')
+    audio: path.join(__dirname, '../public/uploads/audio'),
+    contentFactory: path.join(__dirname, '../public/uploads/content-factory'),
+    contentFactoryTemp: path.join(__dirname, '../public/uploads/content-factory/temp')
   }
 };

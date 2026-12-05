@@ -23,6 +23,9 @@
         data-tab="integration">
         <i class="ti ti-plug mr-2"></i>Integration
       </button>
+      <button class="settings-tab mr-2 py-2 px-4 text-gray-400 hover:text-blue-600 border-b-2 border-transparent hover:border-blue-600 font-medium" data-tab="agent-access">
+        <i class="ti ti-robot mr-2"></i>AI Agent Access
+      </button>
       <button
         class="settings-tab mr-2 py-2 px-4 text-gray-400 hover:text-blue-600 border-b-2 border-transparent hover:border-blue-600 font-medium"
         data-tab="logs">
@@ -462,6 +465,22 @@
             <% if (user.gdrive_api_key) { %><p class="text-xs text-green-400"><i class="ti ti-circle-check mr-1"></i>API key is configured. Enter a new key only to replace it.</p><% } else { %><p class="text-xs text-gray-500">This is needed for folder links. Single-file Google Drive imports still work without it.</p><% } %>
           </form>
         </div>
+      </div>
+    </div>
+
+    <div id="agent-access-tab" class="settings-content hidden">
+      <div class="bg-gray-800 rounded-lg p-6 max-w-4xl">
+        <h3 class="text-lg font-semibold">Hermes / AI Agent Access</h3>
+        <p class="text-sm text-gray-400 mt-2">Buat API key read-only agar Hermes dapat membaca YouTube Analytics melalui StreamFlow. Token YouTube tidak pernah diberikan ke Hermes.</p>
+        <form id="agent-key-form" class="mt-5 space-y-3">
+          <input class="w-full bg-gray-700 rounded px-3 py-2" name="name" value="Hermes" placeholder="Nama agent">
+          <div class="text-sm text-gray-300">Channel yang boleh diakses:</div>
+          <div class="grid md:grid-cols-2 gap-2"><% (youtubeChannels || []).forEach(function(channel) { %><label class="bg-gray-700 rounded p-3 flex gap-2 items-center"><input type="checkbox" name="channelIds" value="<%= channel.id %>"><span><%= channel.channel_name %></span></label><% }) %></div>
+          <button class="bg-blue-600 hover:bg-blue-500 rounded px-4 py-2" type="submit">Generate API Key</button>
+        </form>
+        <div id="agent-key-result" class="hidden mt-4 bg-yellow-900/40 rounded p-3 text-sm"></div>
+        <div class="mt-6 space-y-2"><% (agentKeys || []).forEach(function(key) { %><div class="flex items-center justify-between bg-gray-700 rounded p-3 text-sm"><span><%= key.name %> · <code><%= key.key_prefix %>…</code> <%= key.revoked_at ? '(revoked)' : '' %></span><% if (!key.revoked_at) { %><button class="text-red-300" onclick="revokeAgentKey('<%= key.id %>')">Revoke</button><% } %></div><% }) %></div>
+        <p class="text-xs text-gray-500 mt-5">Endpoint Hermes: <code>POST /api/agent/youtube-analytics/query</code> dengan header <code>Authorization: Bearer &lt;API_KEY&gt;</code>.</p>
       </div>
     </div>
 
@@ -1204,4 +1223,10 @@
   if (window.location.hash === '#about') {
     loadContributors();
   }
+  const agentForm = document.getElementById('agent-key-form');
+  if (agentForm) agentForm.addEventListener('submit', async (e) => {
+    e.preventDefault(); const body = { name: agentForm.elements.name.value, channelIds: [...agentForm.querySelectorAll('[name=channelIds]:checked')].map(x=>x.value) };
+    const r = await fetch('/api/settings/agent-access/key', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) }); const data=await r.json(); const box=document.getElementById('agent-key-result'); box.classList.remove('hidden'); box.textContent=data.apiKey ? `Simpan sekarang — key hanya ditampilkan sekali: ${data.apiKey}` : (data.error || 'Gagal membuat key'); if(data.apiKey) agentForm.reset();
+  });
+  async function revokeAgentKey(id) { if (!confirm('Revoke API key ini?')) return; await fetch('/api/settings/agent-access/key/'+id,{method:'DELETE'}); location.reload(); }
   </script>

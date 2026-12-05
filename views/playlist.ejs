@@ -178,8 +178,8 @@
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div>
                 <div class="flex items-center justify-between mb-2">
-                  <h4 class="text-sm font-medium text-gray-300">Available Videos</h4>
-                  <span class="text-xs text-gray-500"><%= videos ? videos.length : 0 %> total</span>
+                  <div class="flex items-center gap-2"><h4 class="text-sm font-medium text-gray-300">Available Videos</h4><button type="button" onclick="selectAllFilteredVideos()" class="text-xs text-primary hover:text-blue-300">Select all</button></div>
+                  <span id="availableVideoCount" class="text-xs text-gray-500"><%= videos ? videos.length : 0 %> total</span>
                 </div>
                 <div class="bg-dark-700 rounded-lg border border-gray-600">
                   <div class="p-2 border-b border-gray-600/50">
@@ -216,7 +216,7 @@
               
               <div>
                 <div class="flex items-center justify-between mb-2">
-                  <h4 class="text-sm font-medium text-gray-300">Selected Videos</h4>
+                  <h4 class="text-sm font-medium text-gray-300">Selected Videos <span id="selectedVideoCount" class="text-xs text-gray-500">(0)</span></h4>
                   <button type="button" onclick="clearAllVideos()" class="text-xs text-red-400 hover:text-red-300">Clear all</button>
                 </div>
                 <div class="bg-dark-700 rounded-lg border border-gray-600 border-dashed" id="selectedVideosContainer">
@@ -235,8 +235,8 @@
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div>
                 <div class="flex items-center justify-between mb-2">
-                  <h4 class="text-sm font-medium text-gray-300">Available Audio</h4>
-                  <span class="text-xs text-gray-500"><%= audios ? audios.length : 0 %> total</span>
+                  <div class="flex items-center gap-2"><h4 class="text-sm font-medium text-gray-300">Available Audio</h4><button type="button" onclick="selectAllFilteredAudios()" class="text-xs text-primary hover:text-blue-300">Select all</button></div>
+                  <span id="availableAudioCount" class="text-xs text-gray-500"><%= audios ? audios.length : 0 %> total</span>
                 </div>
                 <div class="bg-dark-700 rounded-lg border border-gray-600">
                   <div class="p-2 border-b border-gray-600/50">
@@ -274,7 +274,7 @@
               
               <div>
                 <div class="flex items-center justify-between mb-2">
-                  <h4 class="text-sm font-medium text-gray-300">Selected Background Music</h4>
+                  <h4 class="text-sm font-medium text-gray-300">Selected Background Music <span id="selectedAudioCount" class="text-xs text-gray-500">(0)</span></h4>
                   <button type="button" onclick="clearAllAudios()" class="text-xs text-red-400 hover:text-red-300">Clear all</button>
                 </div>
                 <div class="bg-dark-700 rounded-lg border border-gray-600 border-dashed" id="selectedAudiosContainer">
@@ -474,6 +474,20 @@ function clearAllVideos() {
   updateBadges();
 }
 
+function selectAllFilteredVideos() {
+  const searchTerm = document.getElementById('searchVideos')?.value?.toLowerCase() || '';
+  const selectedIds = new Set(selectedVideos.map(video => String(video.id)));
+  const matches = allVideos.filter(video =>
+    !selectedIds.has(String(video.id)) &&
+    String(video.title || '').toLowerCase().includes(searchTerm)
+  );
+  if (!matches.length) return;
+  selectedVideos.push(...matches);
+  updateSelectedVideosDisplay();
+  updateAvailableVideosDisplay();
+  updateBadges();
+}
+
 function addAudioToPlaylist(audioId) {
   const audio = allAudios.find(a => a.id == audioId);
   if (audio && !selectedAudios.find(a => a.id == audioId)) {
@@ -498,6 +512,20 @@ function clearAllAudios() {
   updateBadges();
 }
 
+function selectAllFilteredAudios() {
+  const searchTerm = document.getElementById('searchAudios')?.value?.toLowerCase() || '';
+  const selectedIds = new Set(selectedAudios.map(audio => String(audio.id)));
+  const matches = allAudios.filter(audio =>
+    !selectedIds.has(String(audio.id)) &&
+    String(audio.title || '').toLowerCase().includes(searchTerm)
+  );
+  if (!matches.length) return;
+  selectedAudios.push(...matches);
+  updateSelectedAudiosDisplay();
+  updateAvailableAudiosDisplay();
+  updateBadges();
+}
+
 function formatDuration(seconds) {
   if (!seconds) return '0:00';
   const mins = Math.floor(seconds / 60);
@@ -507,6 +535,8 @@ function formatDuration(seconds) {
 
 function updateSelectedVideosDisplay() {
   renderSelectedVideos();
+  const count = document.getElementById('selectedVideoCount');
+  if (count) count.textContent = `(${selectedVideos.length})`;
   setTimeout(() => initializeDragAndDrop(), 50);
 }
 
@@ -515,6 +545,8 @@ function updateAvailableVideosDisplay() {
   const searchTerm = document.getElementById('searchVideos')?.value?.toLowerCase() || '';
   const selectedIds = selectedVideos.map(v => v.id);
   const available = allVideos.filter(v => !selectedIds.includes(v.id) && v.title.toLowerCase().includes(searchTerm));
+  const count = document.getElementById('availableVideoCount');
+  if (count) count.textContent = `${available.length} available`;
   
   if (available.length === 0) {
     container.innerHTML = `<div class="text-center py-8 text-gray-400">
@@ -540,6 +572,8 @@ function updateAvailableVideosDisplay() {
 
 function updateSelectedAudiosDisplay() {
   renderSelectedAudios();
+  const count = document.getElementById('selectedAudioCount');
+  if (count) count.textContent = `(${selectedAudios.length})`;
   setTimeout(() => initializeAudioDragAndDrop(), 50);
 }
 
@@ -548,6 +582,8 @@ function updateAvailableAudiosDisplay() {
   const searchTerm = document.getElementById('searchAudios')?.value?.toLowerCase() || '';
   const selectedIds = selectedAudios.map(a => a.id);
   const available = allAudios.filter(a => !selectedIds.includes(a.id) && a.title.toLowerCase().includes(searchTerm));
+  const count = document.getElementById('availableAudioCount');
+  if (count) count.textContent = `${available.length} available`;
   
   if (available.length === 0) {
     if (allAudios.length === 0) {

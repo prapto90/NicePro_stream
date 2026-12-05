@@ -416,6 +416,7 @@ async function startRotationStream(rotation, item) {
     const existingStream = liveStreams.find(candidate =>
       candidate.video_id === actualVideoId &&
       candidate.title === item.title &&
+      (!rotation.youtube_channel_id || candidate.youtube_channel_id === rotation.youtube_channel_id) &&
       streamingService.isStreamActive(candidate.id)
     );
     if (existingStream) {
@@ -440,15 +441,17 @@ async function startRotationStream(rotation, item) {
     
     if (rotation.youtube_channel_id) {
       selectedChannel = await YoutubeChannel.findById(rotation.youtube_channel_id);
-    }
-    
-    if (!selectedChannel) {
+      if (!selectedChannel || selectedChannel.user_id !== rotation.user_id || !selectedChannel.access_token || !selectedChannel.refresh_token) {
+        const error = `Configured YouTube channel ${rotation.youtube_channel_id} is no longer connected. Rotation was not started on another channel.`;
+        console.error(`[RotationService] ${error}`);
+        return { success: false, error, code: 'CHANNEL_NOT_AVAILABLE' };
+      }
+    } else {
       selectedChannel = await YoutubeChannel.findDefault(rotation.user_id);
-    }
-    
-    if (!selectedChannel) {
-      const channels = await YoutubeChannel.findAll(rotation.user_id);
-      selectedChannel = channels[0];
+      if (!selectedChannel) {
+        const channels = await YoutubeChannel.findAll(rotation.user_id);
+        selectedChannel = channels[0];
+      }
     }
 
     if (!selectedChannel || !selectedChannel.access_token) {
@@ -655,15 +658,16 @@ async function stopRotationStream(rotation, item) {
           
           if (rotationStream.youtube_channel_id) {
             selectedChannel = await YoutubeChannel.findById(rotationStream.youtube_channel_id);
-          }
-          
-          if (!selectedChannel) {
+            if (!selectedChannel || selectedChannel.user_id !== user.id) {
+              console.error(`[RotationService] Cannot complete broadcast ${rotationStream.youtube_broadcast_id}: its original YouTube channel is no longer connected. No other channel will be used.`);
+              selectedChannel = null;
+            }
+          } else {
             selectedChannel = await YoutubeChannel.findDefault(user.id);
-          }
-          
-          if (!selectedChannel) {
-            const channels = await YoutubeChannel.findAll(user.id);
-            selectedChannel = channels[0];
+            if (!selectedChannel) {
+              const channels = await YoutubeChannel.findAll(user.id);
+              selectedChannel = channels[0];
+            }
           }
 
           if (selectedChannel && selectedChannel.access_token) {

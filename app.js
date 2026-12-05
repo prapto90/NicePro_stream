@@ -17,6 +17,7 @@ const { v4: uuidv4 } = require('uuid');
 const session = require('express-session');
 const SQLiteStore = require('connect-sqlite3')(session);
 const bcrypt = require('bcrypt');
+const crypto = require('crypto');
 const { body, validationResult } = require('express-validator');
 const rateLimit = require('express-rate-limit');
 const User = require('./models/User');
@@ -36,6 +37,10 @@ const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
 const streamingService = require('./services/streamingService');
 const schedulerService = require('./services/schedulerService');
 const packageJson = require('./package.json');
+const AgentAccess = require('./models/AgentAccess');
+const youtubeAnalyticsService = require('./services/youtubeAnalyticsService');
+const ContentFactoryJob = require('./models/ContentFactoryJob');
+const contentFactoryService = require('./services/contentFactoryService');
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 process.on('unhandledRejection', (reason, promise) => {
   console.error('-----------------------------------');
@@ -166,6 +171,7 @@ app.use(function (req, res, next) {
 app.engine('ejs', engine);
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
+app.use('/js/content-factory.js', (req, res, next) => { res.set('Cache-Control', 'no-store, no-cache, must-revalidate'); next(); });
 app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: '1d',
   etag: true,
@@ -846,6 +852,35 @@ function buildDeleteBlockedMessage(conflicts, videoMap, targetType) {
   return `Cannot delete file because it is currently used by live stream "${streamTitle}". Stop the stream first.`;
 }
 
+app.get('/content-factory', isAuthenticated, async (req, res) => {
+  const assets = await Video.findAll(req.session.userId);
+  const folders = await MediaFolder.findAllByUser(req.session.userId);
+  const jobs = await ContentFactoryJob.list(req.session.userId);
+  const YoutubeChannel = require('./models/YoutubeChannel');
+  const channels = await YoutubeChannel.findAll(req.session.userId);
+  res.render('content-factory', { title: 'Content Factory', active: 'content-factory', assets, folders, jobs, channels });
+});
+app.get('/api/content-factory/assets', isAuthenticated, async (req,res) => {
+  const assets=await Video.findAll(req.session.userId); res.json({success:true,assets});
+});
+app.get('/api/content-factory/folders', isAuthenticated, async (req,res) => {
+  res.json({success:true,folders:await MediaFolder.findAllByUser(req.session.userId)});
+});
+app.post('/api/content-factory/jobs', isAuthenticated, async (req,res) => {
+  try {
+    const allowedRatios=['16:9','9:16','1:1']; const duration=Number(req.body.duration);
+    if(!req.body.audioId||!req.body.backgroundId||!Number.isFinite(duration)||duration<=0||duration>86400||!allowedRatios.includes(req.body.aspectRatio)) return res.status(400).json({success:false,error:'Invalid render settings'});
+    const audio=await Video.findById(req.body.audioId), bg=await Video.findById(req.body.backgroundId);
+    if(!audio||!bg||audio.user_id!==req.session.userId||bg.user_id!==req.session.userId) return res.status(403).json({success:false,error:'Asset not found'});
+    const karaokeModel=['tiny','small','medium'].includes(req.body.karaokeModel)?req.body.karaokeModel:'small';
+    const job=await ContentFactoryJob.create({user_id:req.session.userId,title:String(req.body.title||audio.title).slice(0,200),audio_id:audio.id,background_id:bg.id,thumbnail_path:req.body.thumbnailPath||bg.thumbnail_path,duration,aspect_ratio:req.body.aspectRatio,resolution:req.body.resolution||'1280x720',crop_position:req.body.cropPosition||'center',overlay_text:String(req.body.overlayText||'').slice(0,160),visualizer_enabled:req.body.visualizerEnabled,fade_in:req.body.fadeIn,fade_out:req.body.fadeOut,loop_mode:req.body.loopMode,karaoke_enabled:req.body.karaokeEnabled,karaoke_model:karaokeModel}); contentFactoryService.pump(); res.json({success:true,job});
+  } catch(e){res.status(500).json({success:false,error:e.message});}
+});
+app.get('/api/content-factory/jobs', isAuthenticated, async (req,res)=>res.json({success:true,jobs:await ContentFactoryJob.list(req.session.userId)}));
+app.post('/api/content-factory/jobs/:id/retry', isAuthenticated, async (req,res)=>{const job=await ContentFactoryJob.findById(req.params.id,req.session.userId); if(!job)return res.status(404).json({success:false}); await ContentFactoryJob.update(job.id,{status:'queued',progress:0,error_message:null}); contentFactoryService.pump(); res.json({success:true});});
+app.delete('/api/content-factory/jobs/:id', isAuthenticated, async (req,res)=>{try{const job=await ContentFactoryJob.findById(req.params.id,req.session.userId);if(!job)return res.status(404).json({success:false,error:'Job not found'});await contentFactoryService.removeJob(job);res.json({success:true});}catch(e){res.status(409).json({success:false,error:e.message});}});
+app.get('/api/content-factory/jobs/:id/download', isAuthenticated, async (req,res)=>{const job=await ContentFactoryJob.findById(req.params.id,req.session.userId); if(!job||job.status!=='completed'||!job.output_filepath)return res.status(404).end(); res.download(path.join(__dirname,'public',job.output_filepath));});
+app.post('/api/content-factory/jobs/:id/upload-youtube', isAuthenticated, async (req,res)=>{try{const job=await ContentFactoryJob.findById(req.params.id,req.session.userId);if(!job||job.status!=='completed')return res.status(400).json({success:false,error:'Render is not complete'});const result=await contentFactoryService.uploadToYouTube(job,req.body.channelId,`${req.protocol}://${req.get('host')}`);res.json({success:true,videoId:result.id});}catch(e){res.status(500).json({success:false,error:e.message});}});
 app.get('/gallery', isAuthenticated, async (req, res) => {
   try {
     const currentFolderId = normalizeFolderId(req.query.folder);
@@ -1021,6 +1056,7 @@ app.get('/settings', isAuthenticated, async (req, res) => {
     const defaultChannel = youtubeChannels.find(c => c.is_default) || youtubeChannels[0];
 
     const recaptchaSettings = await AppSettings.getRecaptchaSettings();
+    const agentKeys = await AgentAccess.list(req.session.userId);
 
     res.render('settings', {
       title: 'Settings',
@@ -1039,6 +1075,7 @@ app.get('/settings', isAuthenticated, async (req, res) => {
       recaptchaSecretKey: recaptchaSettings.secretKey ? '••••••••••••••••' : '',
       hasRecaptchaKeys: recaptchaSettings.hasKeys,
       recaptchaEnabled: recaptchaSettings.enabled,
+      agentKeys: agentKeys,
       success: req.query.success || null,
       error: req.query.error || null,
       activeTab: req.query.activeTab || null
@@ -2669,6 +2706,27 @@ app.delete('/api/settings/recaptcha', isAuthenticated, async (req, res) => {
   }
 });
 
+const agentLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false });
+app.get('/api/settings/agent-access', isAuthenticated, async (req, res) => {
+  try { res.json({ success: true, keys: await AgentAccess.list(req.session.userId) }); } catch (e) { res.status(500).json({ success:false, error:'Failed to load agent access' }); }
+});
+app.post('/api/settings/agent-access/key', isAuthenticated, async (req, res) => {
+  try { const channels = await require('./models/YoutubeChannel').findAll(req.session.userId); const selected=(Array.isArray(req.body.channelIds)?req.body.channelIds:[]).filter(id=>channels.some(c=>c.id===id)); if(!selected.length)return res.status(400).json({success:false,error:'Select at least one YouTube channel'}); const raw=`sf_agent_${crypto.randomBytes(32).toString('hex')}`; const hash=crypto.createHash('sha256').update(raw).digest('hex'); await AgentAccess.create(req.session.userId,String(req.body.name||'Hermes').slice(0,80),hash,raw.slice(0,18),req.body.expiresAt||null,selected); res.json({success:true,apiKey:raw,warning:'Save this key now. It will not be shown again.'}); } catch(e){res.status(500).json({success:false,error:'Failed to create agent key'});}
+});
+app.delete('/api/settings/agent-access/key/:id', isAuthenticated, async (req,res)=>{ try{res.json({success:await AgentAccess.revoke(req.params.id,req.session.userId)});}catch(e){res.status(500).json({success:false,error:'Failed to revoke key'});} });
+app.post('/api/agent/youtube-analytics/query', agentLimiter, async (req,res)=>{ try{
+  const token=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'');
+  const key=await AgentAccess.findByHash(crypto.createHash('sha256').update(token).digest('hex'));
+  if(!key||key.revoked_at||(key.expires_at&&new Date(key.expires_at)<=new Date())) return res.status(401).json({success:false,error:'Invalid or expired agent key'});
+  const YoutubeChannel=require('./models/YoutubeChannel'); const user=await User.findById(key.user_id);
+  const allowed=await AgentAccess.channels(key.id); const requested=String(req.body.channelId||'').trim();
+  let channel=(await Promise.all(allowed.map(id=>YoutubeChannel.findById(id)))).find(c=>c && c.user_id===key.user_id && (c.id===requested || c.channel_id===requested || c.channel_name===requested || c.channel_name===requested.replace(/^@/,'')));
+  // Resolve a YouTube @handle only among channels explicitly whitelisted for this key.
+  if(!channel && /^@/.test(requested)) for(const id of allowed){ const candidate=await YoutubeChannel.findById(id); if(!candidate||candidate.user_id!==key.user_id) continue; try { const oauth=new google.auth.OAuth2(user.youtube_client_id,decrypt(user.youtube_client_secret),user.youtube_redirect_uri); oauth.setCredentials({access_token:decrypt(candidate.access_token),refresh_token:decrypt(candidate.refresh_token)}); const found=await google.youtube({version:'v3',auth:oauth}).channels.list({part:['id'],forHandle:requested.slice(1)}); if(found.data.items?.[0]?.id===candidate.channel_id){channel=candidate;break;} } catch(e) { /* try next allowed channel */ } }
+  if(!channel) return res.status(403).json({success:false,error:'Channel is not allowed for this agent',hint:'Use the StreamFlow channel ID, YouTube channel ID, or @handle of a channel selected for this API key'});
+  const result=req.body.report ? await youtubeAnalyticsService.report({user,channel,...req.body}) : await youtubeAnalyticsService.query({user,channel,...req.body}); AgentAccess.touch(key.id); AgentAccess.audit(key.user_id,key.id,'youtube_analytics_query',channel.id,{ip:req.ip,requestedChannel:requested,report:req.body.report||null}); res.json({success:true,...result});
+}catch(e){res.status(400).json({success:false,error:e.message||'Analytics query failed'});} });
+
 app.get('/api/settings/youtube-channels', isAuthenticated, async (req, res) => {
   try {
     const YoutubeChannel = require('./models/YoutubeChannel');
@@ -2745,12 +2803,15 @@ app.get('/auth/youtube', isAuthenticated, async (req, res) => {
       'https://www.googleapis.com/auth/youtube.readonly',
       'https://www.googleapis.com/auth/youtube.force-ssl',
       'https://www.googleapis.com/auth/youtube'
+      ,'https://www.googleapis.com/auth/yt-analytics.readonly'
     ];
 
     const authUrl = oauth2Client.generateAuthUrl({
       access_type: 'offline',
       scope: scopes,
-      prompt: 'consent',
+      // Always show Google's account picker so another YouTube channel can
+      // be connected without revoking the previously connected channel.
+      prompt: 'select_account consent',
       state: req.session.userId
     });
 
@@ -2791,14 +2852,31 @@ app.get('/auth/youtube/callback', isAuthenticated, async (req, res) => {
 
     const oauth2Client = getYouTubeOAuth2Client(user.youtube_client_id, clientSecret, redirectUri);
 
-    const { tokens } = await oauth2Client.getToken(code);
+    let { tokens } = await oauth2Client.getToken(code);
     oauth2Client.setCredentials(tokens);
 
     const youtube = google.youtube({ version: 'v3', auth: oauth2Client });
-    const channelResponse = await youtube.channels.list({
-      part: 'snippet,statistics',
-      mine: true
-    });
+    let channelResponse;
+    try {
+      channelResponse = await youtube.channels.list({
+        part: 'snippet,statistics',
+        mine: true
+      });
+    } catch (channelError) {
+      const status = Number(channelError?.code || channelError?.response?.status);
+      // Google can occasionally return an invalid access token immediately
+      // after consent. Refresh once using the newly issued refresh token and
+      // retry the channel lookup before failing the OAuth callback.
+      if (status !== 401 || !tokens.refresh_token) throw channelError;
+      console.warn('[YouTube OAuth] Initial access token was rejected; refreshing token and retrying channel lookup');
+      const refreshed = await oauth2Client.refreshAccessToken();
+      tokens = { ...tokens, ...refreshed.credentials };
+      oauth2Client.setCredentials(tokens);
+      channelResponse = await youtube.channels.list({
+        part: 'snippet,statistics',
+        mine: true
+      });
+    }
 
     if (!channelResponse.data.items || channelResponse.data.items.length === 0) {
       return res.redirect('/settings?error=No YouTube channel found for this account&activeTab=integration');
@@ -4805,7 +4883,15 @@ app.post('/api/new-rotations/:id/rebuild-ready-media', isAuthenticated, async (r
 app.post('/api/new-rotations/:id/activate', isAuthenticated, async (req, res) => {
   const rotation = await NewRotation.findById(req.params.id);
   if (!rotation || rotation.user_id !== req.session.userId) return res.status(404).json({ success: false, error: 'New Rotation not found' });
-  if (rotation.preparation_status !== 'ready') return res.status(400).json({ success: false, error: rotation.preparation_status === 'failed' ? `Preparation failed: ${rotation.preparation_error || 'unknown error'}` : 'Rotation media is still preparing' });
+  if (rotation.preparation_status !== 'ready') {
+    const messages = {
+      pending: 'Rotation media is waiting to prepare.',
+      processing: 'Rotation media is still preparing.',
+      needs_sync: 'Playlist media has changed. Click Sync / Refresh Media before starting this Rotation.',
+      failed: `Preparation failed: ${rotation.preparation_error || 'unknown error'}`
+    };
+    return res.status(400).json({ success: false, error: messages[rotation.preparation_status] || 'Rotation media has not been prepared yet.' });
+  }
   res.json(await newRotationService.activateRotation(rotation.id));
 });
 app.post('/api/new-rotations/:id/stop', isAuthenticated, async (req, res) => {
