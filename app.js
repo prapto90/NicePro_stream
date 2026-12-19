@@ -39,8 +39,6 @@ const schedulerService = require('./services/schedulerService');
 const packageJson = require('./package.json');
 const AgentAccess = require('./models/AgentAccess');
 const youtubeAnalyticsService = require('./services/youtubeAnalyticsService');
-const ContentFactoryJob = require('./models/ContentFactoryJob');
-const contentFactoryService = require('./services/contentFactoryService');
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 process.on('unhandledRejection', (reason, promise) => {
   console.error('-----------------------------------');
@@ -171,7 +169,6 @@ app.use(function (req, res, next) {
 app.engine('ejs', engine);
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
-app.use('/js/content-factory.js', (req, res, next) => { res.set('Cache-Control', 'no-store, no-cache, must-revalidate'); next(); });
 app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: '1d',
   etag: true,
@@ -852,35 +849,6 @@ function buildDeleteBlockedMessage(conflicts, videoMap, targetType) {
   return `Cannot delete file because it is currently used by live stream "${streamTitle}". Stop the stream first.`;
 }
 
-app.get('/content-factory', isAuthenticated, async (req, res) => {
-  const assets = await Video.findAll(req.session.userId);
-  const folders = await MediaFolder.findAllByUser(req.session.userId);
-  const jobs = await ContentFactoryJob.list(req.session.userId);
-  const YoutubeChannel = require('./models/YoutubeChannel');
-  const channels = await YoutubeChannel.findAll(req.session.userId);
-  res.render('content-factory', { title: 'Content Factory', active: 'content-factory', assets, folders, jobs, channels });
-});
-app.get('/api/content-factory/assets', isAuthenticated, async (req,res) => {
-  const assets=await Video.findAll(req.session.userId); res.json({success:true,assets});
-});
-app.get('/api/content-factory/folders', isAuthenticated, async (req,res) => {
-  res.json({success:true,folders:await MediaFolder.findAllByUser(req.session.userId)});
-});
-app.post('/api/content-factory/jobs', isAuthenticated, async (req,res) => {
-  try {
-    const allowedRatios=['16:9','9:16','1:1']; const duration=Number(req.body.duration);
-    if(!req.body.audioId||!req.body.backgroundId||!Number.isFinite(duration)||duration<=0||duration>86400||!allowedRatios.includes(req.body.aspectRatio)) return res.status(400).json({success:false,error:'Invalid render settings'});
-    const audio=await Video.findById(req.body.audioId), bg=await Video.findById(req.body.backgroundId);
-    if(!audio||!bg||audio.user_id!==req.session.userId||bg.user_id!==req.session.userId) return res.status(403).json({success:false,error:'Asset not found'});
-    const karaokeModel=['tiny','small','medium'].includes(req.body.karaokeModel)?req.body.karaokeModel:'small';
-    const job=await ContentFactoryJob.create({user_id:req.session.userId,title:String(req.body.title||audio.title).slice(0,200),audio_id:audio.id,background_id:bg.id,thumbnail_path:req.body.thumbnailPath||bg.thumbnail_path,duration,aspect_ratio:req.body.aspectRatio,resolution:req.body.resolution||'1280x720',crop_position:req.body.cropPosition||'center',overlay_text:String(req.body.overlayText||'').slice(0,160),visualizer_enabled:req.body.visualizerEnabled,fade_in:req.body.fadeIn,fade_out:req.body.fadeOut,loop_mode:req.body.loopMode,karaoke_enabled:req.body.karaokeEnabled,karaoke_model:karaokeModel}); contentFactoryService.pump(); res.json({success:true,job});
-  } catch(e){res.status(500).json({success:false,error:e.message});}
-});
-app.get('/api/content-factory/jobs', isAuthenticated, async (req,res)=>res.json({success:true,jobs:await ContentFactoryJob.list(req.session.userId)}));
-app.post('/api/content-factory/jobs/:id/retry', isAuthenticated, async (req,res)=>{const job=await ContentFactoryJob.findById(req.params.id,req.session.userId); if(!job)return res.status(404).json({success:false}); await ContentFactoryJob.update(job.id,{status:'queued',progress:0,error_message:null}); contentFactoryService.pump(); res.json({success:true});});
-app.delete('/api/content-factory/jobs/:id', isAuthenticated, async (req,res)=>{try{const job=await ContentFactoryJob.findById(req.params.id,req.session.userId);if(!job)return res.status(404).json({success:false,error:'Job not found'});await contentFactoryService.removeJob(job);res.json({success:true});}catch(e){res.status(409).json({success:false,error:e.message});}});
-app.get('/api/content-factory/jobs/:id/download', isAuthenticated, async (req,res)=>{const job=await ContentFactoryJob.findById(req.params.id,req.session.userId); if(!job||job.status!=='completed'||!job.output_filepath)return res.status(404).end(); res.download(path.join(__dirname,'public',job.output_filepath));});
-app.post('/api/content-factory/jobs/:id/upload-youtube', isAuthenticated, async (req,res)=>{try{const job=await ContentFactoryJob.findById(req.params.id,req.session.userId);if(!job||job.status!=='completed')return res.status(400).json({success:false,error:'Render is not complete'});const result=await contentFactoryService.uploadToYouTube(job,req.body.channelId,`${req.protocol}://${req.get('host')}`);res.json({success:true,videoId:result.id});}catch(e){res.status(500).json({success:false,error:e.message});}});
 app.get('/gallery', isAuthenticated, async (req, res) => {
   try {
     const currentFolderId = normalizeFolderId(req.query.folder);

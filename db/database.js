@@ -542,28 +542,8 @@ function createTables() {
         if (err && !err.message.includes('already exists')) {
           console.error('Error creating app_settings table:', err.message);
         }
-      });
-
-      db.run(`CREATE TABLE IF NOT EXISTS content_factory_jobs (
-        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL,
-        audio_id TEXT NOT NULL, background_id TEXT NOT NULL, thumbnail_path TEXT,
-        duration REAL NOT NULL, aspect_ratio TEXT NOT NULL, resolution TEXT,
-        crop_position TEXT, overlay_text TEXT, visualizer_enabled INTEGER DEFAULT 0,
-        fade_in INTEGER DEFAULT 0, fade_out INTEGER DEFAULT 0, loop_mode TEXT DEFAULT 'loop',
-        status TEXT NOT NULL DEFAULT 'queued', progress INTEGER DEFAULT 0,
-        output_video_id TEXT, output_filepath TEXT, error_message TEXT,
-        ffmpeg_pid INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        started_at TIMESTAMP, completed_at TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(audio_id) REFERENCES videos(id),
-        FOREIGN KEY(background_id) REFERENCES videos(id), FOREIGN KEY(output_video_id) REFERENCES videos(id)
-      )`, (err) => {
-        if (err && !err.message.includes('already exists')) console.error('Error creating content_factory_jobs table:', err.message);
         resolve();
       });
-      db.run(`ALTER TABLE content_factory_jobs ADD COLUMN youtube_video_id TEXT`, () => {});
-      db.run(`ALTER TABLE content_factory_jobs ADD COLUMN karaoke_enabled INTEGER DEFAULT 0`, () => {});
-      db.run(`ALTER TABLE content_factory_jobs ADD COLUMN karaoke_model TEXT DEFAULT 'small'`, () => {});
-      db.run(`ALTER TABLE content_factory_jobs ADD COLUMN karaoke_json_path TEXT`, () => {});
     });
   });
 }
