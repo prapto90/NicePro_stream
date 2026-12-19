@@ -1,8 +1,0 @@
-db/*.sqlite
-db/*.sqlite-shm
-db/*.sqlite-wal
-db/*.db
-logs/**
-public/uploads/**
-public/uploads/content-factory/**
-*.log
